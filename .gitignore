@@ -2,10 +2,15 @@ V1_MV.zip
 
 # Data
 Data/
+# Page photos brought in for testing (patient records)
+Test_Problem_data/
+Problem_RAW/
+Problem_RAW_Images/
 
 # Local NER weights, plus the HF cache dirs
 Models/gliner_low/
 Models/layout_heron/
+Models/signature_detr/
 Docling_OCR_new/models
 
 # Python

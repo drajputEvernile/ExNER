@@ -9,7 +9,7 @@ Patterns from Data/examp/page.csv:
     when the band has no real page label (a speck or a stray digit looks like a bare number)
 
 Header (28%) and footer (20%) only, of the image or of the text's extent (geometry.edge_band:
-screenshots end the page well above the image bottom); mid-page is never read. A page can carry
+the printed text can end well above the image bottom); mid-page is never read. A page can carry
 several labels (fax header + chart header + footer), so every valid label is
 kept and selected. Words are read in raw OCR order: sorting by line position
 interleaves footers like "Page 1 of 2" with the patient line below it.

@@ -145,8 +145,8 @@ def footer_score(box: Box | None, page_h: float) -> float:
 
 def edge_band(box: Box, page_h: float, text: Box | None) -> str:
     """'header' / 'footer' when the box is in that band of the image or of the text's extent
-    (text = union of the page's word boxes), else ''. A screenshot of a document viewer ends
-    the page well above the image bottom, so its footer is only a footer of the text. Keys
+    (text = union of the page's word boxes), else ''. The printed text can end well above the
+    image bottom, so its footer is only a footer of the text. Keys
     keep the image bands (region_of): on the text's extent, print-stamp keys in the footer
     ('Report Request ID') become trusted."""
     fracs = [box.cy / page_h] if page_h > 0 else []

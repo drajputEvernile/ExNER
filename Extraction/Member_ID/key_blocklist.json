@@ -1,10 +1,18 @@
 {
   "ID": {
     "before": [
+      "dea",
+      "ein",
+      "encounter",
+      "license",
+      "npi",
       "order",
       "request",
       "requisition",
-      "transaction"
+      "tax",
+      "taxonomy",
+      "transaction",
+      "upin"
     ]
   }
 }
