@@ -72,6 +72,13 @@ _AMENDED = frozenset({"amended", "amendment", "amend"})
 # Table column words before a bare 'Date' ('Onset Date', 'Resolution Date', a care team's or a
 # medication's 'Start Date'): other events' dates.
 _COLUMN_WORDS = frozenset({"onset", "resolution", "resolved", "start"})
+# Section titles of other events printed over a key: an after-visit summary's report log, a
+# scanned-documents list, another visit's details ('AVS Reports', 'All Scans', 'Previous Visit').
+_OTHER_SECTION = re.compile(
+    r"(?i)\b(?:avs|after\s+visit\s+summary|scans?|"
+    r"(?:previous|prior|last|past|next|future|upcoming)\s+(?:visits?|encounters?|appointments?|appts?))\b"
+)
+_SECTION_WORDS = 4
 # One-word keys that name a date themselves: repeated down a column they still label each row.
 _DATE_WORDS = frozenset({"date", "dos", "dt", "dated", "time"})
 OTHER_TIME = _PAST | _FUTURE | _AMENDED
@@ -506,7 +513,18 @@ def other_time(hit: KeyHit, words: list[Word]) -> bool:
     key_parts = set(_parts_of(hit.key))
     if any(part in OTHER_TIME and part not in key_parts for word in key_words for part in _parts_of(word.content)):
         return True
-    first = min(key_words, key=lambda word: word.box.left)
+    # The key's leftmost word, and its first word in reading order when the key runs onto a second
+    # line ('Previous Visit' over 'Date & Time': 'Date' is leftmost, 'Visit' comes first).
+    firsts = {
+        first.index: first
+        for first in (min(key_words, key=lambda word: word.box.left), min(key_words, key=lambda word: word.index))
+    }
+    return any(_other_time_before(first, span, words) for first in firsts.values())
+
+
+def _other_time_before(first: Word, span: set[int], words: list[Word]) -> bool:
+    """A past / future word among the two words right before `first` on its line, or 'Amended'
+    right before it."""
     height = max(first.box.height(), 1.0)
     left_of = sorted(
         (
@@ -650,18 +668,49 @@ def _column_qualified(hit: KeyHit, words: list[Word]) -> bool:
     return bool(before) and before[-1] in _COLUMN_WORDS
 
 
-def extract_page(hits: list[KeyHit], words: list[Word], page_h: float) -> list[DosHit]:
+def _other_section(hit: KeyHit, words: list[Word]) -> bool:
+    """A key printed right under a short section title of another event ('AVS Reports' over a
+    'Date/Time' column, 'All Scans' over 'Documents — Encounter', 'Previous Visit' over 'Date &
+    Time'): its dates are those reports', scans' or visits', not this visit's."""
+    key_words = [word for word in words if word.index in set(hit.word_indexes)]
+    if not key_words:
+        return False
+    top = min(key_words, key=lambda word: word.box.top)
+    height = max(top.box.height(), 1.0)
+    left = min(word.box.left for word in key_words) - 3.0 * height
+    right = max(word.box.right for word in key_words) + 3.0 * height
+    above = [
+        word for word in words
+        if word.index not in set(hit.word_indexes)
+        and 0.6 * height < top.box.cy - word.box.cy < 2.2 * height
+        and word.box.right >= left and word.box.left <= right
+    ]
+    if not above:
+        return False
+    # Only the nearest line above, and only a title (a few words), not a line of text.
+    nearest = max(word.box.cy for word in above)
+    line = sorted((word for word in above if nearest - word.box.cy < 0.6 * height), key=lambda word: word.box.left)
+    if len(line) > _SECTION_WORDS:
+        return False
+    return bool(_OTHER_SECTION.search(" ".join(word.content for word in line)))
+
+
+def extract_page(hits: list[KeyHit], words: list[Word], page_h: float, dob_rows: list | None = None) -> list[DosHit]:
     """Keyed DOS rows (all tiers), keyless header/footer dates only if none accepted. Keys that say
     another time than this visit give no row, and their dates (and amended dates) are no one's.
     A key that is a table's repeated cell value (_table_cell) gives no row either."""
     tiers = load_key_tiers("dos")
-    blocked = _dob_values(hits)
+    # The page's DOB is never its DOS: the DOB keys' own dates, and every DOB the DOB step accepted
+    # (a value printed apart from its key, a keyless header DOB).
+    blocked = _dob_values(hits) | {
+        canonical_date(row.value) for row in dob_rows or [] if getattr(row, "accepted", False) and row.value
+    }
     cells = {
         id(hit) for hit in hits
         if hit.field == "dos" and (_table_cell(hit, words) or _column_qualified(hit, words))
     }
     dos_hits = [hit for hit in hits if hit.field == "dos" and id(hit) not in cells]
-    elsewhere = [hit for hit in dos_hits if other_time(hit, words)]
+    elsewhere = [hit for hit in dos_hits if other_time(hit, words) or _other_section(hit, words)]
     skip = {id(hit) for hit in elsewhere} | cells
     dos_keys = {index for hit in dos_hits if id(hit) not in skip for index in hit.word_indexes}
     excluded = other_time_dates(elsewhere, words, tiers, blocked, dos_keys)

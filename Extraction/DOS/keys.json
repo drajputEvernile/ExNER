@@ -15,6 +15,7 @@
     "Appt Date",
     "Office Visit on",
     "Clinic Visit",
+    "OP Visit",
     "Visit Note",
     "Date of Consultation",
     "Admit Date/Date of Service",
@@ -33,7 +34,8 @@
     "Visit",
     "Appointment",
     "Provider Initial Contact Time",
-    "Date/Time of Service"
+    "Date/Time of Service",
+    "Visited on"
   ],
   "admit": [
     "Admit",
@@ -62,6 +64,7 @@
     "Chief Complaint/Reason For Visit",
     "PSFH/ROS Updated Date",
     "Encounter Info",
-    "Encounter Information"
+    "Encounter Information",
+    "Date and Time"
   ]
 }

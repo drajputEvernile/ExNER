@@ -51,6 +51,14 @@ Heading_Models = {
 
 Extraction_Models = Path(r"E:\Projects\ExNER\Models\Extraction")
 
+# Handwritten-signature detector, optional (reads the page image near the end of the text):
+#   tech4humans/conditional-detr-50-signature-detector (Apache-2.0), downloaded into this folder.
+# Without the folder no handwritten signature is looked for and the rest of the run is unchanged.
+Signature_Model_Path = Path(r"E:\Projects\ExNER\Models\signature_detr")
+# RapidOCR weights (the Docling OCR step's own) for a second look at the area around a handwritten
+# signature, where the page OCR often misses the printed name. Missing: no second look.
+Reread_OCR_Models = Path(r"E:\Projects\ExNER\Docling_OCR_new\models\rapidocr")
+
 # The version a run uses when --model-version is not given (and the Review UI's Rerun preselects).
 # "v0" is the rules alone.
 Default_Model_Version = "v004"
@@ -61,6 +69,7 @@ for _name, _root in {
     "Output_Root": Output_Root,
     "Ner_Model_Path": Ner_Model_Path,
     "Extraction_Models": Extraction_Models,
+    "Signature_Model_Path": Signature_Model_Path,
     **{f"Heading_Models[{key}]": path for key, path in Heading_Models.items()},
 }.items():
     if not _root.is_absolute():

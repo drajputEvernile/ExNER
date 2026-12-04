@@ -76,6 +76,8 @@ _DOS_FUZZY_MIN = 5
 _DOB_BAD_AFTER = frozenset({"place", "order", "sex"})
 # Bare "Name" is only a name key when the prior word is one of these (or absent).
 _NAME_OK_BEFORE = frozenset({"legal", "preferred", "person", "patient", "id", "mrn"})
+# Keys trusted only when another key sits near them (keys run together as letters).
+_NEEDS_NEIGHBOURS = frozenset({"dateandtime"})
 # Bare "Name" is also a key in a header row with one of these columns.
 _TABLE_COLUMNS = frozenset({"dob", "birth", "chart", "mrn", "id", "ssn", "gender", "sex", "age", "acct", "account"})
 
@@ -870,6 +872,9 @@ def _mark_trusted(hits: list[KeyHit], page_w: float, page_h: float, by_index: di
                 hit.trusted, hit.trusted_reason = True, "colon_label"
                 continue
             if hit.weak and not _strong_in_same_band(hits, group, hit):
+                continue
+            # A generic label ('Date and Time') is a visit's only inside a block of other keys.
+            if "".join(_parts(hit.key)) in _NEEDS_NEIGHBOURS and not clustered:
                 continue
             # Multi-word DOS service/admit/discharge keys are trusted alone mid-page.
             if hit.field == "dos" and _dos_trusted_alone(hit.key):

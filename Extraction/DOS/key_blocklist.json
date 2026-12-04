@@ -4,5 +4,10 @@
       "print",
       "printed"
     ]
+  },
+  "Encounter": {
+    "after": [
+      "level"
+    ]
   }
 }

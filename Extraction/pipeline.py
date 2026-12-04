@@ -4,7 +4,10 @@ Two separate models, each with its own inputs:
 
   KV_Extraction     reads the OCR JSON only (every word and its box): extract_page_kv. It never
                     opens the page image. DOB and Name then get a copy of each accepted value at
-                    its other occurrences on the page (Util/mentions.py).
+                    its other occurrences on the page (Util/mentions.py). One optional step does:
+                    a handwritten-signature detector looks where the text ends and the signer
+                    printed beside each signature becomes an e-signature candidate
+                    (Electronic_Signature/handwritten.py; skipped without its model folder).
   Heading_Detector  reads the OCR JSON and the page image (a layout model finds the headings on
                     the picture; the OCR words give each its text): extract_page_headings. It runs
                     after the key-value model on the same words and keys, because a heading
@@ -23,6 +26,7 @@ import pandas as pd
 
 from DOS.extract import extract_page as dos_page
 from Electronic_Signature.extract import extract_page as esig_page
+from Electronic_Signature.handwritten import add_handwritten
 from Heading.extract import extract_page as heading_page
 from Heading.extract import heading_fields
 from Member_DOB.extract import extract_page as dob_page
@@ -73,12 +77,13 @@ def extract_page_kv(page: dict) -> PageResult:
     words = words_from_page(page)
     page_w, page_h = page_size(page, words)
     hits = find_key_hits(words, page_w, page_h)
+    dob_rows = dob_page(hits, words, page_w, page_h)
     rows = {
-        "dob": dob_page(hits, words, page_w, page_h),
+        "dob": dob_rows,
         "member_id": id_page(hits, words),
         "name": name_page(hits, words, page_w, page_h),
         "electronic_signature": esig_page(hits, words),
-        "dos": dos_page(hits, words, page_h),
+        "dos": dos_page(hits, words, page_h, dob_rows),
         "page_no": page_no_page(words, page_h),
     }
     for name in REPEAT_FIELDS:
@@ -154,10 +159,14 @@ class DocumentResult:
         return pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
 
 
-def extract_document(document, *, headings: bool = True) -> DocumentResult:
+def extract_document(document, *, headings: bool = True, signatures: bool = True) -> DocumentResult:
     started = time.perf_counter()
     pages = [extract_page_kv(page) for page in document.pages]
     propagate_names(pages)
+    if signatures:
+        # Handwritten signatures read the page image where the text ends (optional detector).
+        for result in pages:
+            add_handwritten(document.record_id, result)
     if headings:
         for result in pages:
             extract_page_headings(document.record_id, result)
