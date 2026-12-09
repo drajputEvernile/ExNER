@@ -8,6 +8,9 @@ Problem_RAW/
 Problem_RAW_Images/
 Test_New/
 new_prob_data/
+/*.jpeg
+/*.jpg
+/*.png
 conditional-detr-50-signature-detector/
 
 # Local NER weights, plus the HF cache dirs
