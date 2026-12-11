@@ -98,6 +98,8 @@ class KeyHit:
     edit_distance: int = 0
     trusted_reason: str = ""
     cluster_size: int = 1
+    # Its value is the date paired with it under a stack of keys (_pair_stacked_dates).
+    stacked: bool = False
 
 
 @dataclass(frozen=True)
@@ -727,7 +729,66 @@ def find_key_hits(words: list[Word], page_w: float, page_h: float) -> list[KeyHi
                 )
             )
     _mark_trusted(hits, page_w, page_h, by_index)
+    _pair_stacked_dates(hits, words)
     return hits
+
+
+# A date-shaped token, valid or not ('19/9/1999' is a day-first date): stacked keys pair with
+# the dates on the line below in order, so each one must count.
+_DATE_TOKEN = re.compile(r"^\(?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\)?[.,;]?$")
+# A stacked key has nothing after it on its own line within this many line heights.
+_STACK_CLEAR_RIGHT = 8.0
+
+
+def _alone_on_line(hit: KeyHit, words: list[Word]) -> bool:
+    height = max(hit.box.height(), 1.0)
+    own = set(hit.word_indexes)
+    return not any(
+        word.index not in own
+        and abs(word.box.cy - hit.box.cy) < 0.6 * height
+        and 0 <= word.box.left - hit.box.right <= _STACK_CLEAR_RIGHT * height
+        for word in words
+    )
+
+
+def _pair_stacked_dates(hits: list[KeyHit], words: list[Word]) -> None:
+    """Keys stacked in one column, each alone on its line, over one line holding exactly as many
+    dates ('DOS' over 'DOB' over '10/6/2022  9/19/1999'): the first key's value is the first
+    date, the next key's the next. Read alone, every key would take the date nearest below it,
+    the first one, so the DOB would take the DOS and the DOS would be left with nothing."""
+    keys = sorted((hit for hit in hits if hit.trusted and _alone_on_line(hit, words)), key=lambda hit: hit.box.top)
+    stacks: list[list[KeyHit]] = []
+    for hit in keys:
+        height = max(hit.box.height(), 1.0)
+        for stack in stacks:
+            last = stack[-1]
+            if abs(hit.box.left - last.box.left) <= height and 0 <= hit.box.top - last.box.bottom <= 0.8 * height:
+                stack.append(hit)
+                break
+        else:
+            stacks.append([hit])
+    for stack in stacks:
+        if len(stack) < 2:
+            continue
+        last = stack[-1]
+        height = max(last.box.height(), 1.0)
+        left = min(hit.box.left for hit in stack) - 2.0 * height
+        under = [
+            word for word in words
+            if -0.3 * height <= word.box.top - last.box.bottom <= 1.5 * height and word.box.right >= left
+        ]
+        if not under:
+            continue
+        first = min(word.box.cy for word in under)
+        line = sorted((word for word in under if word.box.cy - first < 0.6 * height), key=lambda word: word.box.left)
+        dates = [word for word in line if _DATE_TOKEN.match(word.content.strip())]
+        if len(dates) != len(stack):
+            continue
+        for hit, value in zip(stack, dates):
+            hit.value_words = [value]
+            hit.value_box = value.box
+            hit.value_text = value.content.strip()
+            hit.stacked = True
 
 
 def trusted_field_hits(hits: list[KeyHit], field: str) -> list[KeyHit]:

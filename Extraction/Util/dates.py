@@ -42,12 +42,21 @@ _DATE_BODY = (
 # time ('01/13/202514:30'). Any other digit after it still blocks ('06/28/19951').
 _END = r"(?:\b|(?<=\d)(?=[A-Za-z])|(?<=\d{4})(?=\d{1,2}:\d{2}))"
 
+# OCR reads the comma after the day as a dot, with a space before the four-digit year ('Encounter
+# Date:July 13. 2025.'). Only for readers that ask for OCR tolerance (find_dates(ocr=True)).
+_OCR_BODY = _DATE_BODY + rf"|{_MONTH}\.?\s+\d{{1,2}}\.\s+\d{{4}}"
+
 # Capture group 1 is always the full date text.
 _DATE = re.compile(rf"\b({_DATE_BODY}){_END}", flags=re.IGNORECASE)
+_DATE_OCR = re.compile(rf"\b({_OCR_BODY}){_END}", flags=re.IGNORECASE)
 
 # Groups 1 and 2 are the two ends of the range.
 _RANGE = re.compile(
     rf"\b({_DATE_BODY})\s*(?:-|–|—|to|thru|through)\s*({_DATE_BODY}){_END}",
+    flags=re.IGNORECASE,
+)
+_RANGE_OCR = re.compile(
+    rf"\b({_OCR_BODY})\s*(?:-|–|—|to|thru|through)\s*({_OCR_BODY}){_END}",
     flags=re.IGNORECASE,
 )
 
@@ -56,11 +65,51 @@ _ISO_YEAR = re.compile(r"^(\d{4})-")
 _YEAR_FIRST = re.compile(r"^((?:19|20)\d{2})\s+[A-Za-z]")
 
 
-def find_dates(text: str) -> list[re.Match[str]]:
+_FULL_MONTHS = (
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+)
+# A long month name OCR misread by a letter or two ('Febrvary', 'fanuary', 'Sabruary'), right
+# before a day number. Only names of 6+ letters: shorter words are too easily another word.
+_MISREAD_MONTH = re.compile(r"(?<![A-Za-z])([A-Za-z]{6,9})(?=\.?\s+\d)")
+
+
+def _month_for(word: str) -> str | None:
+    lower = word.casefold()
+    if lower in _FULL_MONTHS:
+        return None
+    for month in _FULL_MONTHS:
+        if len(month) != len(lower) or len(month) < 6:
+            continue
+        misses = sum(a != b for a, b in zip(lower, month))
+        if misses <= (1 if len(month) <= 7 else 2) and lower[-2:] == month[-2:]:
+            return month
+    return None
+
+
+def repair_months(text: str) -> str:
+    """The text with OCR-misread long month names spelled right. Letter for letter, so every
+    match found in the result has the same offsets in the original text."""
+
+    def fix(match: re.Match[str]) -> str:
+        word = match.group(1)
+        month = _month_for(word)
+        return word if month is None else month.capitalize()
+
+    return _MISREAD_MONTH.sub(fix, text or "")
+
+
+def find_dates(text: str, ocr: bool = False) -> list[re.Match[str]]:
+    """Dates in text. ocr=True also reads OCR-misread long month names ('Febrvary 23, 2026') and a
+    dot for the comma after the day ('July 13. 2025'); offsets are those of the original text."""
+    if ocr:
+        return list(_DATE_OCR.finditer(repair_months(text)))
     return list(_DATE.finditer(text or ""))
 
 
-def find_date_ranges(text: str) -> list[re.Match[str]]:
+def find_date_ranges(text: str, ocr: bool = False) -> list[re.Match[str]]:
+    if ocr:
+        return list(_RANGE_OCR.finditer(repair_months(text)))
     return list(_RANGE.finditer(text or ""))
 
 
@@ -68,6 +117,8 @@ def normalize_date(raw: str) -> str:
     text = _CLEAN.sub(" ", (raw or "").strip()).rstrip(".,;")
     if not text:
         return ""
+    # 'July 13. 2025' (an OCR dot for the comma) -> 'July 13, 2025'
+    text = re.sub(r"^([A-Za-z]+\.?\s+\d{1,2})\.\s*(\d{4})$", r"\1, \2", text)
     iso = re.match(
         r"^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$",
         text,

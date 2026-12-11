@@ -52,8 +52,13 @@ _WEAK_GAP_WORDS = 1
 # BDWMC, Observation, 06/11/2025 - 06/18/2025'): they read as far along it as a service key.
 _WEAK_LINE_KEYS = frozenset({"encounter info", "encounter information"})
 _BELOW_LINES = 4.0
-# Keyless header/footer dates followed by a clock time are fax/print stamps.
-_TIME_AFTER = re.compile(r"^[\s,]*\d{1,2}:\d{2}")
+# Keyless header/footer dates followed by a clock time are fax/print stamps ('4/30/26. 4:51 PM').
+_TIME_AFTER = re.compile(r"^[\s,.]*\d{1,2}:\d{2}")
+# A filled-in date ending its line before a form's 'Date' label ('06/18/2026 Date' on a signature line).
+_FORM_DATE_LABEL = re.compile(r"(?i)^[\s.,:]*date[.:]?\s*$")
+# A note's title line that is only 'Progress Notes' and its date ('Progress Notes 9/10/2024'). Read
+# as a line, not a key: a key would also make other labels near every 'Progress Note' title trusted.
+_TITLE_DATE = re.compile(r"(?i)^progress\s+notes?\s*[:\-–]?\s*")
 _KEYLESS_MAX_TOKENS = 8
 _PAGE_LABEL = re.compile(r"(?i)\b(?:page|pago|pg|pq)\b\.?\s*#?:?\s*\d")
 # A date introduced by one of these right before it, on the key's own line.
@@ -61,7 +66,7 @@ _INTRODUCED = re.compile(r"(?i)\b(?:at|on|dated)\s*$")
 # Note-type labels of other fields ('Progress Note:', 'Office Visit', 'Consult Note').
 _NOTE_LABEL = re.compile(r"(?i)\b(?:note|visit|consult(?:ation)?)\b")
 _KEYLESS_NOISE = frozenset(
-    {"from", "fax", "faxed", "sent", "signed", "electronically", "printed", "received"}
+    {"from", "fax", "faxed", "sent", "signed", "electronically", "print", "printed", "received"}
 )
 # Words that make a DOS key, or a date, another time than this visit: checked inside the key and
 # on the two words right before it on its line ('Last Visit Date', 'Will Visit Date', 'was
@@ -82,6 +87,9 @@ _OTHER_SECTION = re.compile(
     r"(?:previous|prior|last|past|next|future|upcoming)\s+(?:visits?|encounters?|appointments?|appts?))\b"
 )
 _SECTION_WORDS = 4
+# Keys of the day a page was printed or opened, never its visit ('Todays Date:06/11/25 09:04'
+# in a report footer): no row, and their date is no other key's either.
+_STAMP_KEYS = frozenset({"todaysdate"})
 # One-word keys that name a date themselves: repeated down a column they still label each row.
 _DATE_WORDS = frozenset({"date", "dos", "dt", "dated", "time"})
 OTHER_TIME = _PAST | _FUTURE | _AMENDED
@@ -127,7 +135,7 @@ def _plausible(raw: str) -> bool:
 def date_spans(text: str, blocked: set[str]) -> list[_Span]:
     """Ranges first, then single dates outside them; implausible / DOB dates dropped."""
     spans: list[_Span] = []
-    for match in find_date_ranges(text):
+    for match in find_date_ranges(text, ocr=True):
         left, right = match.group(1), match.group(2)
         if not (_plausible(left) and _plausible(right)):
             continue
@@ -135,7 +143,7 @@ def date_spans(text: str, blocked: set[str]) -> list[_Span]:
             continue
         low, high = normalize_date(left), normalize_date(right)
         spans.append(_Span(match.start(), match.end(), f"{low} - {high}", low, high))
-    for match in find_dates(text):
+    for match in find_dates(text, ocr=True):
         if any(match.start() < span.end and match.end() > span.start for span in spans):
             continue
         raw = match.group(1)
@@ -200,6 +208,10 @@ def _pick(
         if tier == "service" and _INTRODUCED.search(text[key_end.end : span.start]):
             return span, 0.6, "same_line_introduced"
         break
+    if tier == "service":
+        before = _date_before(tokens, text, key_start, blocked, line_h)
+        if before is not None:
+            return before, 0.85, "same_line_before"
     # 'Collection Date -' ends its line and the date starts the next one (a header row's last
     # key has no connector: the next line is its table's values).
     between = text[key_end.end : spans[0].start] if spans else ""
@@ -218,7 +230,10 @@ def _pick(
     key_cx = (key_left + key_right) / 2.0
     reach = max(key_right - key_left, 6.0 * line_h)
     below: list[tuple[float, float, _Span]] = []
-    for span in spans:
+    # Every date of the window, not only those after the key in reading order: a table's value
+    # row printed close under its header can be read before the header ('10/7/2025 9:45 am Date
+    # of Service'); being below the key is checked on the page.
+    for span in date_spans(text, blocked):
         covered = _span_tokens(tokens, span)
         if not covered:
             continue
@@ -235,6 +250,29 @@ def _pick(
         return None
     _, _, span = min(below, key=lambda item: (item[0], item[1]))
     return span, 0.8, "below"
+
+
+def _date_before(tokens: list[Token], text: str, key_start: Token, blocked: set[str], line_h: float) -> _Span | None:
+    """A date that starts the key's line and is joined to the key by a dash only: a visit
+    header printed date first ('01/27/2026 - Office Visit: cc: REFILL', '11/11/2025 - Office
+    Visit:'). Nothing may precede the date on its line, so a sentence's date is never taken."""
+    spans = [span for span in date_spans(text, blocked) if span.end <= key_start.start]
+    if not spans:
+        return None
+    span = max(spans, key=lambda span: span.end)
+    between = text[span.end : key_start.start]
+    if between.strip(" -–") or len(re.findall(r"[-–]", between)) != 1:
+        return None
+    covered = _span_tokens(tokens, span)
+    if not covered:
+        return None
+    head = covered[0]
+    if abs(head.word.box.cy - key_start.word.box.cy) > 0.6 * line_h:
+        return None
+    position = tokens.index(head)
+    if position > 0 and same_line(tokens[position - 1], head, line_h):
+        return None
+    return span
 
 
 def _unread_date_after(tokens: list[Token], key_last: int, line_h: float) -> bool:
@@ -296,6 +334,9 @@ def _reach(hit: KeyHit, words: list[Word]) -> list[Word]:
     key_words = [word for word in words if word.index in set(hit.word_indexes)]
     if not key_words:
         return hit.value_words
+    if hit.stacked:
+        # One of a stack of keys over a line of dates: its value is the date paired with it.
+        return key_words + hit.value_words
     last = max(key_words, key=lambda word: word.index)
     height = max(last.box.height(), 1.0)
     line = [
@@ -376,13 +417,22 @@ def extract_keyless(words: list[Word], page_h: float, blocked: set[str]) -> list
             if len(run) > (24 if _MONTH_NAME.search(segment) else _KEYLESS_MAX_TOKENS):
                 continue
             for span in date_spans(segment, blocked):
-                if _TIME_AFTER.match(segment[span.end :]):
+                if _TIME_AFTER.match(segment[span.end :]) or _FORM_DATE_LABEL.match(segment[span.end :]):
                     continue
-                # 'Next appt 07/01/2025', 'Last seen 01/02/2024', 'Amended 07/25/2024'
-                if any(part in OTHER_TIME for part in _parts_of(segment[: span.start])[-_OTHER_TIME_BEFORE:]):
+                # 'Next appt 07/01/2025', 'Last seen 01/02/2024', 'Amended 07/25/2024', and
+                # anywhere earlier on the line: 'Last Refill #90 tablet x4. 01/30/2026'
+                if any(part in OTHER_TIME for part in _parts_of(segment[: span.start])):
                     continue
                 window = segment[max(0, span.start - 14) : span.end + 14]
                 if _PAGE_LABEL.search(window):
+                    continue
+                at = [
+                    token.word for token in run
+                    if token.start < start + span.end and token.end > start + span.start
+                ]
+                # A report's run date stacked over its page number ('March 5, 2026' over
+                # 'Page 1' over 'Office Visit'): the day it was printed, on every page.
+                if _page_label_below(at, words):
                     continue
                 marker = canonical_date(span.dos_from) + "|" + canonical_date(span.dos_to)
                 if marker in seen:
@@ -400,12 +450,32 @@ def extract_keyless(words: list[Word], page_h: float, blocked: set[str]) -> list
                     accepted=True,
                     source="keyless_edge",
                 )
-                row.value_at = [
-                    token.word for token in run
-                    if token.start < start + span.end and token.end > start + span.start
-                ]
+                row.value_at = at
                 rows.append(row)
     return rows
+
+
+def _page_label_below(date_words: list[Word], words: list[Word]) -> bool:
+    """A 'Page N' label printed on the line right under a date, across the date's width."""
+    if not date_words:
+        return False
+    height = max(max(word.box.height() for word in date_words), 1.0)
+    left = min(word.box.left for word in date_words) - 2.0 * height
+    right = max(word.box.right for word in date_words) + 2.0 * height
+    bottom = max(word.box.bottom for word in date_words)
+    taken = {id(word) for word in date_words}
+    under = [
+        word for word in words
+        if id(word) not in taken
+        and -0.3 * height <= word.box.top - bottom <= 1.2 * height
+        and word.box.right >= left and word.box.left <= right
+    ]
+    if not under:
+        return False
+    # Only the nearest line under the date ('Page 5', not 'Page 5' and 'Office Visit' mixed).
+    first = min(word.box.cy for word in under)
+    line = sorted((word for word in under if word.box.cy - first < 0.6 * height), key=lambda word: word.box.left)
+    return bool(_PAGE_LABEL.search(" ".join(word.content for word in line)))
 
 
 def _dob_values(hits: list[KeyHit]) -> set[str]:
@@ -544,6 +614,48 @@ def _note_label_rows(hits: list[KeyHit], words: list[Word], blocked: set[str]) -
         if row.accepted and row.source.startswith("same_line"):
             row.key = hit.key
             rows.append(linked(row, hit))
+    return rows
+
+
+def _title_date_rows(words: list[Word], blocked: set[str]) -> list[DosHit]:
+    """A line that is only a note's title and its date ('Progress Notes 9/10/2024'): that note's
+    date, as a weak row (any keyed service date on the page wins)."""
+    rows: list[DosHit] = []
+    done: set[tuple[int, ...]] = set()
+    for word in words:
+        if not word.content.casefold().startswith("progress"):
+            continue
+        height = max(word.box.height(), 1.0)
+        line = sorted(
+            (other for other in words if abs(other.box.cy - word.box.cy) < 0.6 * height),
+            key=lambda other: other.box.left,
+        )
+        marker = tuple(other.index for other in line)
+        if marker in done or line[0] is not word:
+            continue
+        done.add(marker)
+        tokens, text = ordered_tokens(line)
+        title = _TITLE_DATE.match(text)
+        if not title:
+            continue
+        spans = date_spans(text, blocked)
+        if len(spans) != 1 or spans[0].start != title.end() or text[spans[0].end :].strip(" .,"):
+            continue
+        span = spans[0]
+        row = DosHit(
+            key="Progress Notes",
+            region="mid",
+            sentence=text,
+            tier="weak",
+            value=span.value,
+            dos_from=span.dos_from,
+            dos_to=span.dos_to,
+            score=0.85,
+            accepted=True,
+            source="title_line",
+        )
+        row.value_at = [token.word for token in _span_tokens(tokens, span)]
+        rows.append(row)
     return rows
 
 
@@ -721,6 +833,28 @@ def _column_qualified(hit: KeyHit, words: list[Word]) -> bool:
     return bool(before) and before[-1] in _COLUMN_WORDS
 
 
+def _printed_after(hit: KeyHit, words: list[Word]) -> bool:
+    """A key followed on its line by 'Printed' / 'Print' ('Date/Time Printed: 06/23/2026 06:11'):
+    the day the page was printed, never its visit."""
+    key_words = [word for word in words if word.index in set(hit.word_indexes)]
+    if not key_words:
+        return False
+    last = max(key_words, key=lambda word: word.box.right)
+    height = max(last.box.height(), 1.0)
+    after = sorted(
+        (
+            word for word in words
+            if word.index not in set(hit.word_indexes)
+            and abs(word.box.cy - last.box.cy) < 0.6 * height
+            and 0 <= word.box.left - last.box.right + 0.3 * height <= 3.0 * height
+        ),
+        key=lambda word: word.box.left,
+    )[:2]
+    key_parts = set(_parts_of(hit.key))
+    tail = [part for part in _parts_of(last.content) if part not in key_parts]
+    return any(part in {"print", "printed"} for part in tail + [p for word in after for p in _parts_of(word.content)])
+
+
 def _other_section(hit: KeyHit, words: list[Word]) -> bool:
     """A key printed right under a short section title of another event ('AVS Reports' over a
     'Date/Time' column, 'All Scans' over 'Documents — Encounter', 'Previous Visit' over 'Date &
@@ -763,7 +897,11 @@ def extract_page(hits: list[KeyHit], words: list[Word], page_h: float, dob_rows:
         if hit.field == "dos" and (_table_cell(hit, words) or _column_qualified(hit, words))
     }
     dos_hits = [hit for hit in hits if hit.field == "dos" and id(hit) not in cells]
-    elsewhere = [hit for hit in dos_hits if other_time(hit, words) or _other_section(hit, words)]
+    elsewhere = [
+        hit for hit in dos_hits
+        if other_time(hit, words) or _other_section(hit, words) or "".join(_parts_of(hit.key)) in _STAMP_KEYS
+        or _printed_after(hit, words)
+    ]
     skip = {id(hit) for hit in elsewhere} | cells
     dos_keys = {index for hit in dos_hits if id(hit) not in skip for index in hit.word_indexes}
     excluded = other_time_dates(elsewhere, words, tiers, blocked, dos_keys)
@@ -772,7 +910,7 @@ def extract_page(hits: list[KeyHit], words: list[Word], page_h: float, dob_rows:
         for hit in trusted_field_hits(hits, "dos")
         if id(hit) not in skip
     ]
-    rows = drop_shared_values(rows + _note_label_rows(hits, words, blocked))
+    rows = drop_shared_values(rows + _note_label_rows(hits, words, blocked) + _title_date_rows(words, blocked))
     rows = [row for row in rows if not excluded.intersection(_value_indexes(row))]
     if not any(row.accepted for row in rows):
         rows.extend(

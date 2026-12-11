@@ -1,6 +1,8 @@
 {
   "Date": {
     "before": [
+      "effective",
+      "on",
       "print",
       "printed"
     ]

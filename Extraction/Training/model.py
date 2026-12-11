@@ -308,6 +308,11 @@ def apply_models(log: pd.DataFrame, version: str, heading_version: str | None = 
     # and a key naming the date of service itself ('DOS:') beats order / collection dates.
     from DOS.extract import pair_admit_discharge, prefer_service_label
     from Electronic_Signature.handwritten import fill_after_model
+    from Member_DOB.extract import follow_patient
+    from Page_No.extract import prefer_document_page
 
     # A page where the version picked no signer takes the handwritten signer the rules found.
-    return fill_after_model(prefer_service_label(pair_admit_discharge(log)))
+    # A page showing two people gives the DOB of the person whose name the version picked.
+    # A fax counter gives way to the document's own page label.
+    log = fill_after_model(prefer_service_label(pair_admit_discharge(log)))
+    return prefer_document_page(follow_patient(log))

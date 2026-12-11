@@ -1,11 +1,14 @@
-"""Score the current rules against the reviews without writing a run.
+"""Score the current rules (or a trained version on the current rules) against the reviews
+without writing a run.
 
-    python Training/rules_check.py [--run RUN] [--show FIELD ...]
+    python Training/rules_check.py [--run RUN] [--version v004] [--show FIELD ...]
 
-Re-extracts the documents of a reviewed run in memory (no overlays, no headings, no model)
-and scores every reviewed page-field with the reviews' key-value pairs, exactly like the
-UI's accuracy. --show lists the wrong and missed pairs of those fields. For trying rule
-changes before a real rerun.
+Re-extracts the documents of a reviewed run in memory (no overlays, no headings) and scores
+every reviewed page-field with the reviews' key-value pairs, exactly like the UI's accuracy.
+With --version the trained version picks from the candidates the current code makes (with the
+after-model steps of Training.model.apply_models), so a code change can be checked for the
+model's accuracy: run it on the old code and on the new code and compare. --show lists the
+wrong and missed pairs of those fields. For trying rule changes before a real rerun.
 """
 
 from __future__ import annotations
@@ -34,14 +37,20 @@ from Util import config
 from Util.documents import load_local_documents
 
 
-def current_log(run_dir: Path) -> pd.DataFrame:
-    """The candidate log the current rules make for the run's documents."""
+def current_log(run_dir: Path, version: str = "") -> pd.DataFrame:
+    """The candidate log the current rules make for the run's documents (picked by `version`
+    when given)."""
     records = set(run_log(run_dir)["record_id"])
     frames = []
     for document in load_local_documents(config.OCR_Input):
         if document.record_id in records:
             result = pipeline.extract_document(document, headings=False)
-            frames.append(result.candidates(run_dir.name, "v0"))
+            log = result.candidates(run_dir.name, version or "v0")
+            if version:
+                from Training.model import apply_models
+
+                log = apply_models(log, version)
+            frames.append(log)
     return pd.concat(frames, ignore_index=True).fillna("").astype(str)
 
 
@@ -54,15 +63,17 @@ def _pair_text(pair: dict) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", help="reviewed run (default: the newest KV_Run_*)")
+    parser.add_argument("--version", default="", help="trained version to pick with (e.g. v004); default: the rules")
     parser.add_argument("--show", nargs="*", default=[], help="fields whose wrong / missed pairs to list")
     args = parser.parse_args()
     runs = [path for path in run_dirs(None) if has_tables(path)]
     run_dir = next(path for path in runs if path.name == args.run) if args.run else runs[-1]
     pooled = pooled_labels(runs)
-    log = current_log(run_dir)
+    log = current_log(run_dir, args.version)
 
     before, after = evaluate_log(run_log(run_dir), pooled), evaluate_log(log, pooled)
-    print(f"{'field':22s} {'run':>6s} {'rules now':>10s}   right wrong missed")
+    now = f"{args.version} now" if args.version else "rules now"
+    print(f"{'field':22s} {'run':>6s} {now:>10s}   right wrong missed")
     for field in KV_FIELDS:
         old, new = before["fields"][field], after["fields"][field]
         print(f"{field:22s} {str(old['accuracy']):>6s} {str(new['accuracy']):>10s}   {new['correct']:5d} {new['wrong']:5d} {new['missed']:6d}")

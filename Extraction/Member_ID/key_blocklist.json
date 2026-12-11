@@ -1,10 +1,12 @@
 {
   "ID": {
     "before": [
+      "charge",
       "dea",
       "ein",
       "encounter",
       "license",
+      "log",
       "npi",
       "order",
       "request",
@@ -12,7 +14,13 @@
       "tax",
       "taxonomy",
       "transaction",
-      "upin"
+      "upin",
+      "visit"
+    ]
+  },
+  "Policy": {
+    "after": [
+      "group"
     ]
   }
 }
