@@ -77,11 +77,13 @@ def extract_page_kv(page: dict) -> PageResult:
     words = words_from_page(page)
     page_w, page_h = page_size(page, words)
     hits = find_key_hits(words, page_w, page_h)
-    dob_rows = dob_page(hits, words, page_w, page_h)
+    name_rows = name_page(hits, words, page_w, page_h)
+    names = [value for row in name_rows if row.accepted and (value := field_value("name", row)[0])]
+    dob_rows = dob_page(hits, words, page_w, page_h, names)
     rows = {
         "dob": dob_rows,
         "member_id": id_page(hits, words),
-        "name": name_page(hits, words, page_w, page_h),
+        "name": name_rows,
         "electronic_signature": esig_page(hits, words),
         "dos": dos_page(hits, words, page_h, dob_rows),
         "page_no": page_no_page(words, page_h),
