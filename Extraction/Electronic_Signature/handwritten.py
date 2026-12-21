@@ -45,7 +45,7 @@ from Util.geometry import Box, Word, edge_band, group_lines, median_height, unio
 from Util.model import predict
 from Util.tokens import edit_distance, ordered_tokens
 
-from .extract import ESigHit, _parse_name, _printed, split_name_designation
+from .extract import AGENT_SOURCE, ESigHit, _parse_name, _printed, split_name_designation
 
 logger = logging.getLogger(__name__)
 
@@ -541,9 +541,9 @@ def fill_after_model(log):
     """After a trained version's pick: the version never selects a handwritten row itself (it has
     never seen one, so its score for one means nothing); a page where it picked no e-signature
     takes the signer the rules selected when that signer came from a reading the version was
-    never trained on (a handwritten signature, or the name beside a 'Signed' status: source
-    printed_beside), so its low score for it means nothing either. Other pages keep the
-    version's pick."""
+    never trained on (a handwritten signature, the name beside a 'Signed' status: source
+    printed_beside, or the provider above an agent's signature line: AGENT_SOURCE), so its low
+    score for it means nothing either. Other pages keep the version's pick."""
     if "model_selected" not in log.columns:
         return log
     esig = log[(log["field"] == "electronic_signature") & (log["model_selected"].astype(str) != "")]
@@ -553,7 +553,7 @@ def fill_after_model(log):
     source = esig["rule_source"].astype(str).str.startswith(SOURCE)
     log.loc[esig.index[source], "model_selected"] = "0"
     picked = esig["model_selected"].astype(str).isin(yes) & ~source
-    unseen = source | (esig["rule_source"].astype(str) == "printed_beside")
+    unseen = source | esig["rule_source"].astype(str).isin({"printed_beside", AGENT_SOURCE})
     handwritten = unseen & esig["rule_selected"].astype(str).isin(yes)
     for _, page in esig.groupby(["record_id", "file_name", "page_number"], sort=False):
         if picked[page.index].any():
