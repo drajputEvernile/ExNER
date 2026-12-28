@@ -39,7 +39,7 @@ from Training.features import SHEETS, document_rows, field_value, kv_value_words
 from Training.normalize import norm_heading
 from Util.geometry import Word, page_size, words_from_page
 from Util.keys import KeyHit, find_key_hits
-from Util.mentions import REPEAT_FIELDS, repeat_mentions
+from Util.mentions import PRINT_SOURCE, REPEAT_FIELDS, repeat_mentions
 
 # v0 = the hand-written rules pick the value; vNNN = a trained version (Training/model.py) picks.
 MODEL_VERSION = "v0"
@@ -78,7 +78,10 @@ def extract_page_kv(page: dict) -> PageResult:
     page_w, page_h = page_size(page, words)
     hits = find_key_hits(words, page_w, page_h)
     name_rows = name_page(hits, words, page_w, page_h)
-    names = [value for row in name_rows if row.accepted and (value := field_value("name", row)[0])]
+    names = [
+        value for row in name_rows
+        if row.accepted and row.source != PRINT_SOURCE and (value := field_value("name", row)[0])
+    ]
     dob_rows = dob_page(hits, words, page_w, page_h, names)
     rows = {
         "dob": dob_rows,
@@ -94,7 +97,7 @@ def extract_page_kv(page: dict) -> PageResult:
 
 
 # A heading made mostly of words the key-value model read (the patient name in the page header,
-# "DOB 12/17/1965", "Page 3 of 5") is the page's data, not a section heading.
+# "DOB 01/02/1970", "Page 3 of 5") is the page's data, not a section heading.
 KV_WORDS_SHARE = 0.6
 
 
@@ -106,7 +109,7 @@ def _kv_words(result: PageResult) -> set[int]:
             taken.update(hit.word_indexes)
     for name, rows in result.rows.items():
         for row in rows:
-            if not getattr(row, "accepted", False):
+            if not getattr(row, "accepted", False) or getattr(row, "source", "") == PRINT_SOURCE:
                 continue
             value = field_value(name, row)[0]
             taken.update(word.index for word in kv_value_words(name, row, value, result.words))
